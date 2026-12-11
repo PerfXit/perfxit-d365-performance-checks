@@ -1,0 +1,11 @@
+name: verify-readonly
+on:
+  push:
+  pull_request:
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that SQL scripts are read-only
+        run: python3 scripts/verify-readonly.py .
