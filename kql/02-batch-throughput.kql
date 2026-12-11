@@ -1,0 +1,42 @@
+// =============================================================================
+// PerfXit - Batch throughput
+// Target  : Azure Application Insights / Log Analytics resource that receives
+//           Dynamics 365 Finance & Operations telemetry (also usable from LCS).
+// Purpose : Show how many batch-related events run per hour, which batch jobs produce the most telemetry, and where failures cluster.
+// Safety  : READ-ONLY. KQL is a query language: nothing here changes data.
+// Notes   : Batch telemetry is emitted as traces/custom events. Because dimension names
+//           differ per version and per telemetry configuration, this query searches
+//           the message text. Check your own schema first:
+//             traces | where message has "batch" | take 10 | project message, customDimensions
+//           and replace the has-filter with the exact dimension once you know it.
+// More    : https://www.perfxit.com/guides/  |  https://www.perfxit.nl/
+// License : MIT (c) 2026 PerfXit / Alexander Weurding
+// =============================================================================
+
+let lookback = 3d;
+let batch_traces = traces
+    | where timestamp > ago(lookback)
+    | where message has "batch" or tostring(customDimensions) has "batch";
+// 1) Throughput per hour, split by severity (3 = Warning, 4 = Error, 2 = Information)
+batch_traces
+| summarize events = count(), errors = countif(severityLevel >= 3) by bin(timestamp, 1h)
+| order by timestamp asc
+| render timechart;
+
+// 2) Which batch messages are the noisiest, and how many of them are errors
+batch_traces
+| summarize events = count(),
+            errors = countif(severityLevel >= 3),
+            first_seen = min(timestamp),
+            last_seen  = max(timestamp)
+        by message = substring(message, 0, 120)
+| order by events desc
+| take 25;
+
+// 3) Exceptions raised on the same role instances (where do failures cluster?)
+exceptions
+| where timestamp > ago(lookback)
+| where outerMessage has "batch" or tostring(customDimensions) has "batch"
+| summarize failures = count() by type, outerMessage = substring(outerMessage, 0, 120), cloud_RoleInstance
+| order by failures desc
+| take 25;

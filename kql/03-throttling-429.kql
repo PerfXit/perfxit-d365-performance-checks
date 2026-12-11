@@ -1,0 +1,50 @@
+// =============================================================================
+// PerfXit - Throttling and HTTP 429
+// Target  : Azure Application Insights / Log Analytics resource that receives
+//           Dynamics 365 Finance & Operations telemetry (also usable from LCS).
+// Purpose : Find OData / integration requests that were throttled (HTTP 429, sometimes 503), who sends them, and when.
+// Safety  : READ-ONLY. KQL is a query language: nothing here changes data.
+// Notes   : D365 F&O applies priority-based throttling to OData and custom service calls.
+//           A 429 is a signal to slow down (honour Retry-After), not a data error.
+//           Request telemetry only exists if your environment/integration emits it; if
+//           the requests table is empty, query the dependencies table on the client
+//           side (the calling application) with the same filter.
+//           Guide: https://www.perfxit.com/guides/
+// More    : https://www.perfxit.com/guides/  |  https://www.perfxit.nl/
+// License : MIT (c) 2026 PerfXit / Alexander Weurding
+// =============================================================================
+
+let lookback = 7d;
+let throttled_codes = dynamic(["429", "503"]);
+// 1) Throttled requests per hour
+requests
+| where timestamp > ago(lookback)
+| where resultCode in (throttled_codes)
+| summarize throttled = count() by resultCode, bin(timestamp, 1h)
+| order by timestamp asc
+| render timechart;
+
+// 2) Which endpoints and callers are throttled most
+requests
+| where timestamp > ago(lookback)
+| where resultCode in (throttled_codes)
+| summarize throttled = count(), first_seen = min(timestamp), last_seen = max(timestamp)
+        by name, client_IP, user_AuthenticatedId
+| order by throttled desc
+| take 25;
+
+// 3) Share of throttled requests per endpoint (how bad is it relative to volume?)
+requests
+| where timestamp > ago(lookback)
+| summarize total = count(), throttled = countif(resultCode in (throttled_codes)) by name
+| where throttled > 0
+| extend throttled_pct = round(100.0 * throttled / total, 2)
+| order by throttled_pct desc
+| take 25;
+
+// 4) Fallback: throttling mentioned in traces
+traces
+| where timestamp > ago(lookback)
+| where message has "429" or message has "throttl"
+| summarize events = count() by bin(timestamp, 1h)
+| order by timestamp asc;

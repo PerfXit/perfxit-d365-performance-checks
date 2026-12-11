@@ -1,0 +1,43 @@
+// =============================================================================
+// PerfXit - Slow forms
+// Target  : Azure Application Insights / Log Analytics resource that receives
+//           Dynamics 365 Finance & Operations telemetry (also usable from LCS).
+// Purpose : Rank forms by 95th percentile load time over the last 7 days, and show the trend per day for the worst ones.
+// Safety  : READ-ONLY. KQL is a query language: nothing here changes data.
+// Notes   : Form load telemetry lands in the pageViews table (name = form/page,
+//           duration in milliseconds). Dimension names can differ per telemetry
+//           version: inspect with  pageViews | take 10 | project name, duration, customDimensions
+//           and adjust the filters in the let-block if needed.
+// More    : https://www.perfxit.com/guides/  |  https://www.perfxit.nl/
+// License : MIT (c) 2026 PerfXit / Alexander Weurding
+// =============================================================================
+
+let lookback = 7d;
+let min_opens = 20;          // ignore forms that were opened rarely
+// 1) Slowest forms by P95
+pageViews
+| where timestamp > ago(lookback)
+| summarize opens = count(),
+            p50_ms = percentile(duration, 50),
+            p95_ms = percentile(duration, 95),
+            max_ms = max(duration),
+            users  = dcount(user_Id)
+        by form = name
+| where opens >= min_opens
+| order by p95_ms desc
+| take 25;
+
+// 2) Daily trend for the 5 slowest forms (is it getting worse?)
+let slowest = toscalar(
+    pageViews
+    | where timestamp > ago(lookback)
+    | summarize opens = count(), p95_ms = percentile(duration, 95) by name
+    | where opens >= min_opens
+    | top 5 by p95_ms desc
+    | summarize make_list(name));
+pageViews
+| where timestamp > ago(lookback)
+| where name in (slowest)
+| summarize p95_ms = percentile(duration, 95), opens = count() by form = name, bin(timestamp, 1d)
+| order by form asc, timestamp asc
+| render timechart;
